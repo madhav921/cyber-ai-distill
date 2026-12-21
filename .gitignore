@@ -1,4 +1,5 @@
 kd-output/
+data/
 .ipynb_checkpoints/
 __pycache__/
 .venv/

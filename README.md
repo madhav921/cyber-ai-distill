@@ -1,130 +1,172 @@
 # cyber-ai-distill
 
-Knowledge distillation for causal language models in one notebook: a large **teacher** model teaches a smaller **student** by sharing its next-token probabilities, and only small **LoRA** adapters in the student are trained.
+Build a small cybersecurity language model in one notebook: **distil** a large teacher's threat knowledge into a small student, then **fine-tune** the student on defensive security Q&A, and **measure** every stage on security benchmarks.
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/madhav921/cyber-ai-distill/blob/main/distill.ipynb)
 
-| File | Purpose |
-|---|---|
-| `distill.ipynb` | The full pipeline, step by step |
-| `requirements.txt` | Packages for running locally |
+```
+MITRE ATT&CK text ──► teacher ──► next-token probabilities ─┐
+                  └─► student (LoRA) ◄── match them ────────┘   Stage 1: distil
+Fenrir security Q&A ─► distilled student (new LoRA) ─► learn answers   Stage 2: fine-tune
+SecQA + CyberMetric + perplexity ─► scored before, after stage 1, after stage 2
+```
 
 ## Quick start
 
-**Google Colab (recommended)**
+**Colab:** click the badge → *Runtime → Change runtime type → T4 GPU* → *Run all*.
+If an import error appears right after the install cell: *Runtime → Restart session*, then *Run all* again.
 
-1. Click the badge above.
-2. *Runtime → Change runtime type → T4 GPU* (or any GPU). Without a GPU it still runs, using the small CPU profile.
-3. *Runtime → Run all*.
-
-If Colab shows an import error right after the install cell, use *Runtime → Restart session* and run all again. This happens only when the install upgraded a package that was already loaded.
-
-**Local machine**
-
+**Local:**
 ```bash
-git clone https://github.com/madhav921/cyber-ai-distill
-cd cyber-ai-distill
+git clone https://github.com/madhav921/cyber-ai-distill && cd cyber-ai-distill
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -r requirements.txt jupyter
 jupyter notebook distill.ipynb
 ```
+NVIDIA GPU: install the CUDA build of PyTorch first ([pytorch.org](https://pytorch.org/get-started/locally/)). Apple Silicon and plain CPU work as is.
 
-For an NVIDIA GPU, install the CUDA build of PyTorch first by following [pytorch.org](https://pytorch.org/get-started/locally/). Apple Silicon (MPS) and plain CPU work with the default install.
-
-## What the notebook does
+## Notebook steps
 
 | Step | What happens |
 |---|---|
-| 1 | Installs packages and detects CUDA, Apple MPS or CPU, plus bf16/fp16 support |
-| 2 | Settings: models, data, loss weights, LoRA size |
-| 3 | Loads a frozen teacher and the student, and checks they share a tokenizer |
-| 4 | Attaches LoRA adapters to every attention and MLP layer of the student |
-| 5 | Tokenises text and cuts it into fixed-length blocks |
-| 6 | Defines the distillation loss and a Trainer that runs the teacher on every batch |
-| 7 | Measures teacher and student before training |
-| 8 | Trains |
-| 9 | Measures again and prints sample generations from teacher, student before and student after |
-| 10 | Saves the adapter and a merged model, reloads the merged model from disk and checks it matches |
+| 1 | Install packages; detect CUDA / Apple MPS / CPU and bf16 / fp16 support |
+| 2 | Settings (the only cell you normally edit) |
+| 3 | Load frozen teacher + student; check they share a tokenizer |
+| 4 | Download and build data: ATT&CK text, Fenrir Q&A, SecQA, CyberMetric |
+| 5 | Define the loss and a trainer that runs the teacher on every batch |
+| 6 | Score teacher and original student |
+| 7 | **Stage 1** distillation → merge → score |
+| 8 | **Stage 2** fine-tuning → merge → score |
+| 9 | Side-by-side answers to security questions from every stage |
+| 10 | Save the final model, reload it from disk, check it matches |
 
-## Settings
+## Profiles
 
-Everything you normally change is in **Step 2**.
+| Profile | Teacher ➜ Student | Hardware | Distil text | Fine-tune pairs | Benchmark questions |
+|---|---|---|---|---|---|
+| `cpu` | SmolLM2-360M-Instruct ➜ SmolLM2-135M-Instruct | any (a slow demo) | 40k tokens | 300 | 100 per benchmark |
+| `gpu` | Qwen2.5-1.5B-Instruct ➜ Qwen2.5-0.5B-Instruct | 16 GB, e.g. Colab T4 | ~1M tokens (all of ATT&CK) | 4,000 | all |
+| `gpu-large` | Qwen2.5-7B-Instruct ➜ Qwen2.5-1.5B-Instruct | 40 GB+, e.g. A100 | all of ATT&CK × 2 epochs | 20,000 | all |
 
-| Profile | Teacher ➜ Student | Default data | Runs on |
-|---|---|---|---|
-| `cpu` | GPT-2 (124M) ➜ DistilGPT-2 (82M) | 60k tokens of WikiText-2 | Any machine, minutes |
-| `gpu` | Qwen2.5-1.5B ➜ Qwen2.5-0.5B | 500k tokens of WikiText-2 | 16 GB GPU such as a Colab T4 |
+`PROFILE = "auto"` picks `gpu` with CUDA, else `cpu`. Run time depends heavily on hardware; the `gpu` profile should take well under an hour on a T4 (estimate, not yet measured).
 
-`PROFILE = "auto"` uses `gpu` when CUDA is available, otherwise `cpu`.
+## Data
 
-* **Your own data**: set `TEXT_FILE = "path/to/file.txt"` (UTF-8, at least 10 non-empty lines). 90 % of the lines train and 10 % validate. Domain text such as incident reports or threat-intel write-ups goes here.
-* **More training**: `OVERRIDES = {"train_tokens": 2_000_000, "epochs": 2}`. Any profile key can be overridden this way.
-* **Other models**: set `teacher` and `student` in a profile or in `OVERRIDES`. Local folders work too. They **must use the same tokenizer** (same model family), because the loss compares the two models token by token. Step 3 stops with a clear message if they don't.
-* **Loss weights**: `ALPHA` (real next token), `BETA` (match the teacher), `TEMPERATURE` (how much the teacher's less likely tokens count).
+| Role | Source | Size | Licence | Why |
+|---|---|---|---|---|
+| Distillation text | [MITRE ATT&CK Enterprise](https://github.com/mitre-attack/attack-stix-data) (STIX, from GitHub) | ~4,800 documents, ~4M characters | MITRE ATT&CK Terms of Use (free, with attribution) | The industry-standard, expert-curated knowledge base of adversary behaviour; no login; always current |
+| Fine-tuning | [Fenrir v2.0](https://huggingface.co/datasets/AlicanKiraz0/Cybersecurity-Dataset-Fenrir-v2.0) | ~100k Q&A pairs | Apache-2.0 | Defensive focus (OWASP, ATT&CK, NIST CSF, cloud, crypto), includes refusals of malicious requests; no login; permissive licence |
+| Benchmark | [SecQA](https://huggingface.co/datasets/zefang-liu/secqa) v1 + v2 test | small | CC BY-NC-SA 4.0 (evaluation only) | Published 4-option security exam, two difficulty levels |
+| Benchmark | [CyberMetric-500](https://github.com/cybermetric/CyberMetric) | 500 questions | see repo | Widely reported security knowledge benchmark (e.g. by Primus, CyberLLMInstruct) |
 
-## Outputs
+**How ATT&CK becomes text:** one document per technique, group, malware, tool, mitigation, campaign, data source and detection analytic (ID, name, aliases, tactics, platforms, description, detection notes), plus one document per entity listing its documented behaviours from ATT&CK relationships. Revoked and deprecated objects are dropped; citation markers and markdown links are stripped.
 
-Written to `kd-output/`:
+**Add more sources** in Step 2:
+* `EXTRA_TEXT_FILES = ["my_reports.txt"]`: your own incident reports, threat intel, policies (paragraphs split on blank lines).
+* `HF_TEXT_DATASET = ("trendmicro-ailab/Primus-FineWeb", None, 20_000)`: ~2.5B tokens of security web text (ODC-By, gated: accept its terms on Hugging Face and log in with `huggingface_hub.login()` first).
+* `SFT_FILE = "pairs.jsonl"`: your own Q&A with `user`, `assistant` (and optional `system`) fields.
+
+## Why each choice
+
+**Models**
+| Choice | Reason |
+|---|---|
+| Instruct models, not base | The end product must answer questions; stage 2 uses the chat template |
+| Teacher and student from the same family | The loss compares probabilities token by token, so the vocabularies must be identical. Step 3 enforces this |
+| Qwen2.5 for GPU | Strong knowledge for its size, Apache-2.0, sizes 0.5B / 1.5B / 7B share one tokenizer, 3× teacher/student ratio fits a 16 GB T4 |
+| SmolLM2 for CPU | Smallest modern instruct pair with a shared tokenizer (135M / 360M), Apache-2.0 |
+| No security-specialised teacher by default | Open ones (e.g. Foundation-Sec-8B, Llama-Primus) are 8B Llama-3 models: too big for a T4 and need a Llama-3-tokenizer student. Set them via `OVERRIDES` on a large GPU; Step 3 checks compatibility |
+
+**Pipeline**
+| Choice | Reason |
+|---|---|
+| Distil first, then fine-tune | Distillation adds domain knowledge from the teacher; fine-tuning then teaches the answer style on top of it. Reversed, distillation on raw text would erode the Q&A behaviour |
+| Merge LoRA after each stage | Stage 2 starts from the distilled weights; the final model is a single standard model |
+| Fresh LoRA for stage 2 | Each stage's change stays separate; `stage2-lora/` can be shared alone |
+| Teacher freed in stage 2 (`SFT_BETA = 0`) | Fine-tuning learns from real answers; freeing the teacher saves memory. Set `SFT_BETA > 0` to keep it as a guide |
+| Shuffled documents, 5 % held out | Validation text is never trained on; the order of ATT&CK's file does not bias training |
+
+**Loss**
+| Choice | Reason |
+|---|---|
+| `0.2 × CE + 0.8 × KL` | KL carries the teacher's knowledge, including its 2nd and 3rd choices; CE keeps the student anchored to the real text |
+| Temperature 2, KL × T² | Softens both distributions so less likely tokens teach something; T² keeps gradient size comparable (Hinton et al.) |
+| Labels shifted by one | Output at position *i* predicts token *i + 1* |
+| Per-token mean over target tokens | Loss scale does not depend on batch or sequence length; padding never counts |
+| Fine-tuning: loss on answer tokens only | The model learns to answer, not to repeat questions |
+| Fenrir system prompt off (`SFT_USE_SYSTEM`) | It is a long policy text repeated in every row; it costs context and teaches nothing new |
+| Trainer told the loss is already a mean | Recent transformers versions otherwise skip dividing by gradient-accumulation steps, inflating gradients |
+
+**LoRA and training**
+| Choice | Reason |
+|---|---|
+| LoRA on all attention and MLP layers, not `lm_head` | Adapting every block works markedly better than attention-only (QLoRA paper); `lm_head` is huge and adds little |
+| Rank 8 / 16 / 32 by profile, alpha = 2 × rank | Bigger students can use more capacity; alpha = 2r is the common default |
+| Learning rate 3e-4 / 2e-4 / 1e-4 | Standard LoRA range; lower for bigger models |
+| Cosine schedule, 5 % warmup | Stable start, smooth finish |
+| Student float32, teacher half precision, mixed precision on CUDA | Small LoRA updates stay accurate; the teacher only does inference |
+| Gradient checkpointing only on `gpu-large` | Saves memory where it is needed; costs ~30 % speed |
+| Eval loss only (`prediction_loss_only`) | Never stores full-vocabulary logits (150k columns for Qwen) during evaluation |
+
+**Evaluation**
+| Choice | Reason |
+|---|---|
+| Multiple choice scored by the most likely answer letter | Works even for small models that do not follow answer formats; no parsing of free text |
+| Two benchmarks | One small benchmark is noisy; agreement between two is more convincing |
+| Perplexity from cross-entropy only | The combined training loss is not a perplexity |
+| Teacher agreement | Directly shows the student imitating the teacher |
+| Reload check on the saved model | Proves the file on disk is what was measured |
+
+## Outputs (`kd-output/`)
 
 | Path | Contents |
 |---|---|
-| `lora-adapter/` | Only the trained adapters, a few MB. Load on top of the original student with `PeftModel.from_pretrained`. |
-| `merged/` | Student with adapters folded in. Load with `AutoModelForCausalLM.from_pretrained("kd-output/merged")`. |
-| `metrics.json` | Settings and all before/after measurements |
+| `stage1-distilled/` | Student after distillation (full model) |
+| `stage2-lora/` | The fine-tuning adapter alone (small) |
+| `final-model/` | Final model; load with `AutoModelForCausalLM.from_pretrained` |
+| `metrics.json` | Settings, every score at every stage, sample answers |
 
 ## Reading the results
 
-| Metric | Meaning | Good direction |
+| Metric | Good direction | Note |
 |---|---|---|
-| Perplexity | How surprised the model is by real validation text (from cross-entropy only) | Down |
-| Teacher agreement | Share of positions where the student's top next token equals the teacher's | Up |
+| SecQA, CyberMetric | Up | 25 % = random guessing. Small students often sit near it; watch the change, not the level |
+| ATT&CK ppl | Down after stage 1 | Knowledge absorbed from the teacher |
+| teacher agreement | Up after stage 1 | Imitation of the teacher |
+| answer ppl | Down after stage 2 | Fine-tuning working |
 
-The training log's `eval_loss` is the combined distillation loss, not a perplexity.
-
-The `cpu` profile is a demonstration. DistilGPT-2 was itself distilled from GPT-2 and the run is short, so expect small changes. The `gpu` profile, more tokens or your own domain text give larger gains.
-
-## How it works
-
-For each block of text, both models produce, at every position, a score for every token in the vocabulary. The output at position *i* predicts token *i + 1*, so outputs are compared with the labels shifted one place.
-
-```
-loss = ALPHA × cross_entropy(student, real next token)
-     + BETA  × KL(teacher ‖ student) at TEMPERATURE × TEMPERATURE²
-```
-
-* **Cross-entropy** asks: did the student give high probability to the token that actually comes next?
-* **KL divergence** asks: does the student's whole distribution look like the teacher's? Dividing logits by the temperature softens both distributions so that the teacher's second and third choices also teach something. Multiplying by temperature² keeps gradients at a comparable scale.
-
-Both terms are averaged per real token, ignoring padding.
-
-**LoRA** freezes the student's original weights and learns a small correction `B·A` for each attention and MLP projection. This makes training cheap and the saved adapter tiny. The loss decides *what the student learns from*; LoRA decides *which weights may change*.
-
-## Fixes compared with the notebook this started from
-
-This replaces [AIAnytime/Knowledge-Distillation-Notebook](https://github.com/AIAnytime/Knowledge-Distillation-Notebook), which had these problems:
-
-| Problem in the original | Effect | Fix here |
-|---|---|---|
-| Labels not shifted | Student was trained to predict the current token, not the next | Compare output *i* with token *i + 1* |
-| KL `batchmean` on 3-D logits | Summed over every position, so KL swamped cross-entropy (training loss ≈ 962) | Flatten to `(tokens, vocab)` so it is a per-token mean |
-| Perplexity from the combined loss | Reported perplexity ≈ 1e39, meaningless | Perplexity from cross-entropy only |
-| LoRA target detection missed GPT-2's `Conv1D` | Adapters landed only on `lm_head`; the transformer body never learned | `target_modules="all-linear"` with `fan_in_fan_out` for `Conv1D` |
-| Large profile paired Mistral with TinyLlama | Different vocabularies, so the KL step would fail | Same-family pair, plus an explicit tokenizer check |
-| Trainer skips loss scaling with gradient accumulation in recent versions | Gradients `grad_accum` times too large | Trainer told the loss is already a mean |
-| Eval and save every 200 steps in a 49-step run | Never evaluated or saved during training | Steps derived from run length, model saved explicitly |
-| 8-bit teacher via bitsandbytes | Fails on CPU, Apple Silicon and some CUDA setups | Teacher in fp16/bf16 on GPU, fp32 elsewhere |
+Fine-tuning can nudge ATT&CK perplexity back up slightly; that is normal as the model shifts toward answering. Scores move more with the `gpu` profiles, more data and more epochs.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `Teacher and student tokenizers differ` | Pick both models from the same family, e.g. Qwen2.5-7B ➜ Qwen2.5-0.5B or Llama-3.2-3B ➜ Llama-3.2-1B |
-| CUDA out of memory | `OVERRIDES = {"block_size": 256}` first, then a smaller teacher |
-| `Not enough text for one block` | Lower `block_size` or add text |
-| Gated model (e.g. Llama) won't download | Accept its licence on Hugging Face and log in with `from huggingface_hub import login; login()` |
-| No internet on the training machine | Download the models elsewhere and set `teacher` / `student` to local folders, with `TEXT_FILE` for data |
-| Very slow | You're on CPU; that's expected for anything beyond the `cpu` profile |
+| `Teacher and student tokenizers differ` | Use models from the same family |
+| CUDA out of memory | `OVERRIDES = {"block_size": 256, "sft_max_len": 512}`, or `"grad_ckpt": True` |
+| Download fails on a gated dataset or model | Accept its terms on Hugging Face, then `from huggingface_hub import login; login()` |
+| No internet on the training machine | Download models elsewhere; set `teacher` / `student` to local folders, `SFT_FILE` and `EXTRA_TEXT_FILES` to local data, and copy `enterprise-attack.json` and `CyberMetric-500-v1.json` into `data/` |
+| Too slow | You are on CPU; switch Colab to a GPU or lower the profile's token and example counts |
+
+## Fixes compared with the notebook this started from
+
+Replaces [AIAnytime/Knowledge-Distillation-Notebook](https://github.com/AIAnytime/Knowledge-Distillation-Notebook):
+
+| Problem | Effect | Fix |
+|---|---|---|
+| Labels not shifted | Trained to predict the current token | Output *i* vs token *i + 1* |
+| KL `batchmean` on 3-D logits | KL summed over positions, swamped CE (loss ≈ 962) | Per-token mean |
+| Perplexity from combined loss | Reported ≈ 1e39 | Cross-entropy only |
+| LoRA missed GPT-2 `Conv1D` | Only `lm_head` trained | `all-linear` + `fan_in_fan_out` |
+| Mistral teacher with TinyLlama student | Different vocabularies; KL step fails | Same family + explicit check |
+| Gradient accumulation not divided | Gradients 8–16× too large | Fixed in the trainer |
+| Eval/save every 200 of 49 steps | Never evaluated | Steps from run length |
+| 8-bit teacher (bitsandbytes) | Fails on CPU / Apple / some GPUs | Half precision on GPU, fp32 elsewhere |
+| Generic Wikipedia text, no domain eval | Nothing security-specific | ATT&CK, Fenrir, SecQA, CyberMetric |
+
+## Responsible use
+
+Fine-tuning on security data can weaken a model's refusal of harmful requests (CyberLLMInstruct, 2025). This project uses a defensive dataset that includes refusals, but test the final model's behaviour before deploying it.
 
 ## Tested
 
-End to end on CPU with transformers 4.46 and 5.27, peft 0.13 and 0.22, using small offline GPT-2 and Qwen2 model pairs (including mismatched padded vocabularies). This covers loading, LoRA placement, the loss, training, evaluation, saving, merging and reloading. The CUDA mixed-precision path and the full-size `gpu` profile have not yet been run.
+End to end on CPU with transformers 4.46 and 5.27, peft 0.13 and 0.22, using small local teacher/student pairs (Qwen2-style with a chat template, GPT-2-style without), the real ATT&CK and CyberMetric downloads, and stand-ins for Fenrir and SecQA in their real column formats. Covered: both stages, each stage alone, teacher kept in stage 2, gradient checkpointing, your-own-text input, saving, merging, reloading and the usage snippet. Not yet run: the real SmolLM2 / Qwen models, the Hugging Face downloads of Fenrir and SecQA, and the CUDA mixed-precision path.
