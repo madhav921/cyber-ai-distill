@@ -17,6 +17,7 @@ This notebook is **v0**: a general security Q&A student, kept as a working basel
 
 | Document | What it holds |
 |---|---|
+| [docs/RESEARCH_REPORT.md](docs/RESEARCH_REPORT.md) | Research report for review: basics (small models, distillation, losses and settings), prior work, how the method was chosen, the reason for each pipeline choice, open doubts and next steps |
 | [docs/KNOWLEDGE_BASE.md](docs/KNOWLEDGE_BASE.md) | Structured literature review: small security models, vulnerability-detection systems, agents, methods, datasets, benchmarks, failure modes, model choices, gaps, legal notes, with links |
 | [docs/STRATEGY_CODE_REVIEW_MODEL.md](docs/STRATEGY_CODE_REVIEW_MODEL.md) | Revised (v2) plan for the code-review model, with errata against v1 |
 | [docs/archive/model-specialization-research-v1.md](docs/archive/model-specialization-research-v1.md) | Original strategy document, unchanged |
