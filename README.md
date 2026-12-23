@@ -11,6 +11,16 @@ Stage 3  questions   ─► student writes answers ─► teacher scores every t
 Score    SecQA, CTIBench, CyberMetric (dev picks the best stage, test is reported) + perplexity + teacher agreement
 ```
 
+## Research direction
+
+This notebook is **v0**: a general security Q&A student, kept as a working baseline. The project's goal is a small model or agent that beats large general LLMs on a narrow, verifiable security task, starting with **code review for vulnerabilities**. Under that goal, ATT&CK and Fenrir are the wrong training data.
+
+| Document | What it holds |
+|---|---|
+| [docs/KNOWLEDGE_BASE.md](docs/KNOWLEDGE_BASE.md) | Structured literature review: small security models, vulnerability-detection systems, agents, methods, datasets, benchmarks, failure modes, model choices, gaps, legal notes, with links |
+| [docs/STRATEGY_CODE_REVIEW_MODEL.md](docs/STRATEGY_CODE_REVIEW_MODEL.md) | Revised (v2) plan for the code-review model, with errata against v1 |
+| [docs/archive/model-specialization-research-v1.md](docs/archive/model-specialization-research-v1.md) | Original strategy document, unchanged |
+
 ## Quick start
 
 **Colab:** click the badge → *Runtime → Change runtime type → T4 GPU* → *Run all*. If an import error appears right after the install cell: *Runtime → Restart session*, then *Run all* again.
